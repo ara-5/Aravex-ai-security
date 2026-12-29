@@ -13,21 +13,22 @@ import logging
 import os
 import re
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from gateway import capabilities
 from gateway.approvals.manager import ApprovalStatus, manager as approval_manager
-from gateway.audit.logger import log_approval_resolution, log_auth_failure, log_decision
+from gateway.audit.logger import log_approval_resolution, log_auth_failure, log_decision, log_inspection
 from gateway.identity.credentials import store as credential_store
 from gateway.identity.registry import registry
-from gateway.models import ActionRequest, Decision, PolicyDecision
+from gateway.models import ActionRequest, Decision, PolicyDecision, SecurityFinding
 from gateway.policy.engine import engine, sync_extra_rules_to_opa
 from gateway.security.anomaly import tracker as anomaly_tracker
+from gateway.security.inspection import inspect_text
 from gateway.telemetry import metrics
 from gateway.telemetry.otel import get_tracer
 
@@ -56,26 +57,29 @@ app = FastAPI(
 )
 
 
-def authenticate_agent(
-    action: ActionRequest,
-    authorization: Annotated[str | None, Header()] = None,
-) -> ActionRequest:
+def _authenticate(agent_id: str, authorization: str | None) -> None:
     """Proves the caller actually is the agent it claims to be, before
     anything else runs. This is AuthN; the policy engine downstream handles
     AuthZ (what that verified identity is allowed to do). Fails closed: no
     credential store configured means no request gets through.
     """
     if not authorization or not authorization.lower().startswith("bearer "):
-        log_auth_failure(action.agent_id, "missing bearer credential")
-        anomaly_tracker.record_denial(action.agent_id)
+        log_auth_failure(agent_id, "missing bearer credential")
+        anomaly_tracker.record_denial(agent_id)
         raise HTTPException(status_code=401, detail="missing bearer credential")
 
     presented_key = authorization[len("bearer "):].strip()
-    if not credential_store.verify(action.agent_id, presented_key):
-        log_auth_failure(action.agent_id, "credential did not match claimed agent_id")
-        anomaly_tracker.record_denial(action.agent_id)
-        raise HTTPException(status_code=401, detail=f"credential does not match agent '{action.agent_id}'")
+    if not credential_store.verify(agent_id, presented_key):
+        log_auth_failure(agent_id, "credential did not match claimed agent_id")
+        anomaly_tracker.record_denial(agent_id)
+        raise HTTPException(status_code=401, detail=f"credential does not match agent '{agent_id}'")
 
+
+def authenticate_agent(
+    action: ActionRequest,
+    authorization: Annotated[str | None, Header()] = None,
+) -> ActionRequest:
+    _authenticate(action.agent_id, authorization)
     return action
 
 
@@ -150,6 +154,35 @@ def agent_action(request: Annotated[ActionRequest, Depends(authenticate_agent)],
         )
 
         return decision
+
+
+class InspectRequest(BaseModel):
+    # Longer text is refused, not cut short: an uninspected tail would look inspected.
+    agent_id: str
+    text: str = Field(max_length=20_000)
+    direction: Literal["input", "output"] = "input"
+    system_prompt: str | None = Field(default=None, max_length=8_000)
+
+
+class InspectResponse(BaseModel):
+    verdict: Literal["allow", "flag", "sanitize", "block"]
+    score: float
+    findings: list[SecurityFinding]
+    redacted_text: str | None
+
+
+@app.post("/v1/inspect", response_model=InspectResponse)
+def inspect(body: InspectRequest, authorization: Annotated[str | None, Header()] = None) -> InspectResponse:
+    """Checks text that is not a tool call: a message on its way to a model, or a model's reply.
+    Advisory. It authorizes nothing; tool calls still go through /v1/agent-action."""
+    _authenticate(body.agent_id, authorization)
+    result = inspect_text(body.text, body.direction, body.system_prompt)
+    log_inspection(body.agent_id, body.direction, result.verdict, result.score,
+                   [f"{f.category}:{f.detail}" for f in result.findings])
+    for finding in result.findings:
+        metrics.SECURITY_FINDINGS_TOTAL.labels(category=finding.category).inc()
+    return InspectResponse(verdict=result.verdict, score=result.score, findings=result.findings,
+                           redacted_text=result.redacted_text)
 
 
 class ApprovalResolutionRequest(BaseModel):

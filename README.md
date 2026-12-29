@@ -162,6 +162,9 @@ Not done yet:
 - The benign-action set is a small hand-written list; a rule is only as safe as
   that list is complete.
 - Measurements use the offline stand-in model. Real-model results are untested.
+- The gateway's text detectors are patterns. On a public prompt-injection dataset they catch
+  15 of 263 attacks with no false alarms on 399 harmless texts
+  ([evidence log](docs/EVIDENCE.md)). Permissions and rules are the real control.
 - The MCP proxy gates tool calls and, with pins, tool definitions, and can check tool
   results; its scanner and result check are pattern-based; it handles stdio only; and it has not been run against a real
   third-party server yet. See its

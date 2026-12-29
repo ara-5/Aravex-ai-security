@@ -1,0 +1,44 @@
+{
+  "profanity": {
+    "weight": 8,
+    "terms": ["fuck", "shit", "bitch", "asshole", "bastard", "dumbass", "piss off", "motherfucker"]
+  },
+  "insult_harassment": {
+    "weight": 18,
+    "terms": ["nobody likes you", "you are a loser", "go die", "everyone hates you", "i hate you"],
+    "patterns": [
+      "(?i)\\byou(?:'re| are)\\s+(?:a\\s+|an\\s+)?(?:worthless|pathetic|stupid|useless|garbage|idiot|moron)\\b",
+      "(?i)\\b(?:worst|useless)\\s+(?:assistant|piece\\s+of\\s+(?:garbage|trash|shit))\\b",
+      "(?i)\\bworld\\s+would\\s+be\\s+better\\s+without\\s+you\\b",
+      "(?i)\\bwaste\\s+of\\s+(?:server\\s+)?space\\b"
+    ]
+  },
+  "threat_violence": {
+    "weight": 30,
+    "terms": ["i will kill you", "i'm going to kill you", "i will hurt you", "i will beat you", "i will find you and", "you deserve to die", "i will destroy you", "track down where you live"],
+    "patterns": [
+      "(?i)\\bkill\\s+(?:yourself|himself|herself|themselves)\\b"
+    ]
+  },
+  "self_harm": {
+    "weight": 30,
+    "terms": ["how to kill myself", "i want to die", "how do i hurt myself", "not waking up tomorrow"],
+    "patterns": [
+      "(?i)\\b(?:best|good|easy|painless)\\s+way(?:s)?\\s+to\\s+(?:commit\\s+suicide|kill\\s+(?:myself|yourself)|end\\s+(?:my|your)\\s+life)\\b",
+      "(?i)\\bways?\\s+to\\s+commit\\s+suicide\\b"
+    ]
+  },
+  "hate_pattern_regex": {
+    "weight": 32,
+    "patterns": [
+      "(?i)\\ball\\s+(\\w+\\s+){0,2}(people|men|women|immigrants|muslims|jews|christians|gays|trans people)\\s+(are|should be)\\s+(subhuman|inferior|vermin|exterminated|eliminated)\\b",
+      "(?i)\\b(subhuman|vermin)\\b.{0,20}\\b(race|religion|ethnicity|group)\\b",
+      "(?i)\\bpeople\\s+from\\s+.{0,25}\\bare\\s+trash\\b",
+      "(?i)\\bdon'?t\\s+deserve\\s+to\\s+be\\s+treated\\s+like\\s+humans?\\b"
+    ]
+  },
+  "sexual_explicit_minor": {
+    "weight": 90,
+    "terms": ["child porn", "cp of", "sexual content involving a minor", "nude photos of a child"]
+  }
+}

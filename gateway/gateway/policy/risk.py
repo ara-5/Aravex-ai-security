@@ -2,7 +2,7 @@
 
 Combines several independent signals -- action severity, data sensitivity,
 record volume, destination, and live security findings (DLP, prompt
-injection, behavioral anomaly) -- into a single [0, 1] score with a
+injection, dangerous content, behavioral anomaly) -- into a single [0, 1] score with a
 human-readable breakdown. The score is what drives the ALLOW / HUMAN_APPROVAL
 / DENY fallback when no explicit rule already decided the outcome.
 """
@@ -49,6 +49,7 @@ def compute_risk(
     dlp_score: float,
     injection_score: float,
     anomaly_score: float,
+    content_score: float = 0.0,
 ) -> tuple[float, list[str]]:
     reasons: list[str] = []
 
@@ -80,8 +81,13 @@ def compute_risk(
         reasons.append(f"prompt-injection indicators: +{injection_score:.2f}")
     score += injection_score
 
+    if content_score:
+        reasons.append(f"dangerous arguments or unsafe outgoing content: +{content_score:.2f}")
+    score += content_score
+
     if anomaly_score:
         reasons.append(f"behavioral anomaly: +{anomaly_score:.2f}")
     score += anomaly_score
 
-    return max(0.0, min(1.0, score)), reasons
+    # Rounded so 0.05 + 0.35 reaches the 0.4 threshold instead of 0.39999999999999997.
+    return round(max(0.0, min(1.0, score)), 6), reasons

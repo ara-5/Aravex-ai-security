@@ -5,6 +5,24 @@ Newest first. Each entry says what changed and what was checked. See
 
 ## Unreleased
 
+- **Detectors from AI-Security-Gateway** (`gateway/security/detectors/`, run by
+  `gateway/security/inspection.py`): prompt injection, jailbreak, prompt extraction and leakage,
+  secrets and personal data with redaction, dangerous tool arguments, unsafe output, toxicity.
+  They replace `dlp.py` and `prompt_injection.py`; the phrases and secrets those were written for,
+  alone and in combination, still score at least as high, except card-like numbers that fail the
+  card checksum. Tool resources (paths, URLs) are now
+  checked as well as payloads. `POST /v1/inspect` offers the same checks for other text.
+  - Fixed on the way in: patterns that could never match (`/etc/passwd`, `.env`, `.ssh/`, fork
+    bombs) or missed common forms (`rm -fr`, `| bash`, SQL after a semicolon, URLs inside text);
+    false alarms on "reboot", "Update the ...", "passport renewal" and `api_key=settings.x`;
+    blank-line padding that stalled a check for over eight seconds; and a "sanitize" verdict that let
+    an injection through when the text also held an email address.
+  - Not brought over: JSON-schema checks and the asset-domain allow-list (nothing here supplies
+    them), the disallowed-tool signal (the identity check does that), and the separate scoring API,
+    audit log and mock models.
+  - Checked by breaking 14 behaviours on purpose; one survived until its test was strengthened.
+    The bare-versus-protected comparison is unchanged at 19 to 6.
+
 - **Capabilities** (`gateway/capabilities.py`): macaroon-style tokens that can be narrowed by
   anyone and widened or forged by no one. Presented with `X-Aravex-Capability` (the MCP proxy sends
   `ARAVEX_CAPABILITY`). They only add restrictions on top of policy. Every token must expire;

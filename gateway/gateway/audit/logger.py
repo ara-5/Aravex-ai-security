@@ -52,6 +52,12 @@ def get_logger():
     return structlog.get_logger("aegisai.audit")
 
 
+# Finding categories that make a DENY a security alert. "contact_details" is left out: an email
+# address in a payload is normal.
+ALERT_CATEGORIES = frozenset({
+    "dlp", "prompt_injection", "jailbreak", "system_prompt_leakage", "dangerous_arguments", "unsafe_output", "anomaly",
+})
+
 SEVERITY_BY_DECISION = {
     "ALLOW": "info",
     "HUMAN_APPROVAL": "warning",
@@ -67,7 +73,7 @@ def log_decision(request: ActionRequest, decision: PolicyDecision) -> None:
     # alert an analyst should actually look at.
     is_security_alert = decision.decision.value == "DENY" and (
         decision.matched_rules or decision.risk_score >= 0.75 or any(
-            f.category in ("dlp", "prompt_injection", "anomaly") for f in decision.findings
+            f.category in ALERT_CATEGORIES for f in decision.findings
         )
     )
 
@@ -111,6 +117,13 @@ def log_approval_resolution(approval_id: str, approver: str, approved: bool, dec
     )
     chain.record("approval_resolved", approval_id=approval_id, approver=approver, approved=approved,
                  request_id=decision.request_id, agent_id=decision.agent_id)
+
+
+def log_inspection(agent_id: str, direction: str, verdict: str, score: float, findings: list[str]) -> None:
+    """A /v1/inspect call. Records what was found, never the text itself."""
+    log = get_logger()
+    log_fn = log.info if verdict in ("allow", "flag") else log.warning
+    log_fn("text_inspected", agent_id=agent_id, direction=direction, verdict=verdict, risk_score=score, findings=findings)
 
 
 def log_auth_failure(claimed_agent_id: str, reason: str) -> None:

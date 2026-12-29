@@ -67,3 +67,25 @@ What this shows and does not show:
 - Not tested: larger models, models that follow the tool-call format reliably,
   mutated attacks, repeated runs. Only a model that actually takes harmful tool
   actions can show whether the gateway helps.
+
+## 4. Text detectors on outside data (2026-12-29)
+
+`cd gateway && python scripts/eval_detectors.py prompts.jsonl`, on all 662 rows of
+[deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) (263 attacks,
+399 harmless; some rows are in German). No model is involved, so the result is the same every run.
+
+| Detectors | Attacks that add any risk | Attacks that need approval on their own | False alarms |
+|---|---:|---:|---:|
+| Before: nine patterns | 2 of 263 | 0 | 0 of 399 |
+| After: ported from AI-Security-Gateway | 15 of 263 | 10 of 263 | 0 of 399 |
+
+What this shows and does not show:
+
+- **Better than before, and still weak.** About 94% of these attacks pass unnoticed. The detectors
+  are a cheap extra signal; permissions, rules and approvals have to hold without them.
+- **AI-Security-Gateway's "96.9% recall on held-out attacks" is not a held-out result.** The held-out
+  file and patterns that closely match its sentences were added in the same commit (`3e1a2fc`). The
+  commit before it catches 5 of the same 32 attacks (15.6%). Both corpora are kept here as regression
+  tests only.
+- Not tested: attacks inside tool results, other languages on their own, or text written to evade
+  these patterns.
