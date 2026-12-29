@@ -12,8 +12,8 @@ import logging
 from mcp import ClientSession, types
 from mcp.server.lowlevel import Server
 
-from aravex_mcp.gate import APPROVED, HUMAN_APPROVAL, Gate, Verdict
-from aravex_mcp.mapping import Mapping
+from aravex_mcp.gate import APPROVED, DENY, HUMAN_APPROVAL, Gate, Verdict
+from aravex_mcp.mapping import Mapping, too_large
 from aravex_mcp.inspect_result import inspect_result
 from aravex_mcp.scan import RANK, fingerprint
 
@@ -96,6 +96,12 @@ def build_server(upstream: ClientSession, gate: Gate, mapping: Mapping, *,
                 log.warning("blocked %s: not pinned or definition changed", tool_name)
                 return unpinned(tool_name)
         action = mapping.build_action(tool_name, arguments, agent_id=agent_id, human_id=human_id)
+        problem = too_large(action)
+        if problem:
+            # Sent for the audit record only: the call is refused whatever the gateway answers.
+            await asyncio.to_thread(gate.check, mapping.too_large_action(tool_name, agent_id=agent_id, human_id=human_id))
+            log.warning("blocked %s: %s", tool_name, problem)
+            return refusal(Verdict(DENY, [problem]))
         verdict = await asyncio.to_thread(gate.check, action)
         outcome: str | None = None
 

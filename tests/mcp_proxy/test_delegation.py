@@ -71,6 +71,16 @@ def test_a_narrowed_token_limits_the_sub_agent_and_the_tool_never_runs(gateway):
     assert calls == [("read_file", {"path": "reports/q3.txt"})], "refused calls must not reach the upstream server"
 
 
+def test_a_long_path_cannot_climb_out_of_the_folder_a_token_allows(gateway):
+    token = attenuate(orchestrator_token(), c("resource_prefixes", ["filesystem.reports/"]))
+    deep = "reports/" + "a/" * 300
+    results, calls = run(calls_with(gateway, token, ("read_file", {"path": deep + "q3.txt"}),
+                                    ("read_file", {"path": deep + "../" * 301 + "private/keys.txt"})))
+    assert not results[0].isError, "a long path inside the folder must still work"
+    assert results[1].isError and "does not cover this resource" in text(results[1])
+    assert calls == [("read_file", {"path": deep + "q3.txt"})]
+
+
 def test_a_sub_agent_cannot_widen_what_it_was_given(gateway):
     narrow = attenuate(orchestrator_token(), c("tools", ["filesystem_tool"]))
     greedy = attenuate(narrow, c("tools", ["filesystem_tool", "email_tool", "secrets_tool"]))

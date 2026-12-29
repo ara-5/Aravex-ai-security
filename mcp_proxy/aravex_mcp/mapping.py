@@ -9,6 +9,8 @@ Rules of the mapping:
   * A tool with no entry is still sent to the gateway, under a tool id nobody is
     authorized for, so it is refused and the refusal is audited. Forgetting to map
     a tool therefore fails closed instead of open.
+  * The gateway gets whole values, never a shortened copy: whatever a cut removed
+    would run without having been checked. A call too large to check is refused.
   * An unknown key or a bad value is an error at load time. A typo in a security
     config must not be silently ignored.
 """
@@ -27,8 +29,10 @@ ACTIONS = {"read", "write", "send", "delete", "access", "export"}
 CLASSIFICATIONS = {"PUBLIC", "INTERNAL", "SENSITIVE", "HIGHLY_SENSITIVE"}
 EXTERNAL = "external_api"
 INTERNAL = "internal"
-MAX_PREVIEW = 2000
-MAX_VALUE = 500
+# Largest call the gateway is asked to check, in characters. Its slowest checks finish well
+# inside the proxy's default 10 s timeout at this size.
+MAX_PAYLOAD = 100_000
+MAX_RESOURCE = 8_000
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 _ALLOWED_KEYS = {
@@ -98,17 +102,13 @@ class Mapping:
 
         entry = self.tools.get(tool_name)
         if entry is None:
-            # Nobody is authorized for this id, so the gateway refuses and audits it.
-            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", tool_name)[:100]
-            return {**base, "tool_id": f"mcp_unmapped.{self.server}.{safe}", "action": "access",
-                    "resource": f"mcp.{self.server}.{safe}",
-                    "payload_preview": _text(args)[:MAX_PREVIEW]}
+            return {**base, **self._unheld("mcp_unmapped", tool_name), "payload_preview": _text(args)}
 
         action: dict[str, Any] = {
             **base,
             "tool_id": entry.tool_id,
             "action": entry.action,
-            "resource": _render(entry.resource, args)[:MAX_PREVIEW],
+            "resource": _render(entry.resource, args),
             "data_classification": entry.data_classification,
             "destination": entry.destination,
             "record_count": entry.record_count,
@@ -119,8 +119,18 @@ class Mapping:
             action["record_count"] = _count(args.get(entry.record_count_from), entry.record_count)
         if entry.payload_from:
             parts = [_text(args[k]) for k in entry.payload_from if k in args]
-            action["payload_preview"] = "\n".join(parts)[:MAX_PREVIEW]
+            action["payload_preview"] = "\n".join(parts)
         return action
+
+    def too_large_action(self, tool_name: str, *, agent_id: str, human_id: str) -> dict:
+        """Stands in for a call too large to check, so that its refusal is audited."""
+        return {"human_id": human_id, "agent_id": agent_id, **self._unheld("mcp_too_large", tool_name)}
+
+    def _unheld(self, prefix: str, tool_name: str) -> dict:
+        """A tool id nobody is authorized for, so the gateway refuses the action and audits it."""
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", tool_name)[:100]
+        return {"tool_id": f"{prefix}.{self.server}.{safe}", "action": "access",
+                "resource": f"mcp.{self.server}.{safe}"}
 
     def _destination(self, value: Any) -> str:
         """external_api unless EVERY address or URL host is exactly an internal domain.
@@ -128,6 +138,15 @@ class Mapping:
         missing or unparseable value counts as external."""
         hosts = _hosts(value)
         return INTERNAL if hosts and all(h in self.internal_domains for h in hosts) else EXTERNAL
+
+
+def too_large(action: dict[str, Any]) -> str | None:
+    """Why this action is too large for the gateway to check, or None."""
+    for key, what, limit in (("payload_preview", "content", MAX_PAYLOAD), ("resource", "path or address", MAX_RESOURCE)):
+        size = len(action.get(key, ""))
+        if size > limit:
+            return f"the {what} is {size:,} characters, more than the {limit:,} that can be checked"
+    return None
 
 
 # -- helpers ------------------------------------------------------------------
@@ -184,7 +203,7 @@ def _text(value: Any) -> str:
 def _render(template: str, args: dict[str, Any]) -> str:
     """Replace {name} with that argument's text. Only plain names are substituted
     (no attribute or index access), and a missing argument becomes an empty string."""
-    return _PLACEHOLDER.sub(lambda m: _text(args.get(m.group(1), ""))[:MAX_VALUE], template)
+    return _PLACEHOLDER.sub(lambda m: _text(args.get(m.group(1), "")), template)
 
 
 def _count(value: Any, default: int) -> int:

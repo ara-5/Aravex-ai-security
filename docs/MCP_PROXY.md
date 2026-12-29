@@ -112,6 +112,12 @@ you say what each tool does. See [`mapping.example.yaml`](../mcp_proxy/mapping.e
   is exactly one of `internal_domains`. One external recipient among several makes
   the whole call external, and a missing value counts as external.
 - `{arg}` placeholders substitute plain argument values only.
+- Values are sent to the gateway whole, never shortened, because anything cut off would
+  run unchecked. A call whose `payload_from` text is over 100,000 characters, or whose
+  `resource` is over 8,000, is refused and the refusal is audited
+  (`mcp_too_large.<server>.<tool>`).
+- Only what the mapping names is checked. An argument that is in neither `payload_from`
+  nor a `{placeholder}` is not sent to the gateway.
 
 ## What the agent sees, what the operator sees
 
@@ -131,8 +137,8 @@ gateway's audit log.
 Only an HTTP 200 whose body says exactly `ALLOW`, for the request id that was sent,
 lets a call through. These all refuse and the upstream server is never called:
 gateway down or timing out, 401/403/5xx, unreadable JSON, a decision for a different
-request, a lowercase or unknown decision, `DENY`, and `HUMAN_APPROVAL` (unless a
-person approves within `--approval-wait`).
+request, a lowercase or unknown decision, `DENY`, `HUMAN_APPROVAL` (unless a
+person approves within `--approval-wait`), and a call too large to check.
 
 ## Tested
 

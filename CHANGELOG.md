@@ -18,6 +18,14 @@ Newest first. Each entry says what changed and what was checked. See
   the limits as facts: a keyless chain can be rewritten whole, and truncation passes without an
   anchor.
 
+- **Fixed: long tool arguments escaped the MCP proxy's checks.** The proxy sent the gateway only
+  the first 2,000 characters of a payload and the first 500 of each value in a path or address, then
+  ran the call with the full text. An attack after that point was not seen, a path ending in
+  `credentials.json` was allowed when it was long enough, and `..` late in a path climbed out of the
+  folder a capability allowed. Values are now sent whole, and a call too large to check (100,000
+  characters of content, 8,000 of path or address) is refused and audited. The new tests failed on
+  the old code, and each has a harmless call of the same length that must still run.
+
 - **Result inspection**: `--inspect-results warn|block` checks what a tool returns for
   injected instructions, concealment phrases, private keys and API tokens, and hidden Unicode
   tag characters. `block` withholds the result without echoing it. Off by default because a
