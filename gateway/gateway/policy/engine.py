@@ -13,8 +13,8 @@ Evaluation order:
      guardrails.
   3. IAM permission check (does the agent's permission grant cover this
      resource + action).
-  4. Run DLP / prompt-injection / anomaly detectors, fold their scores into
-     the composite risk score.
+  4. Run the text detectors (gateway/security/inspection.py) and the anomaly
+     tracker, fold their scores into the composite risk score.
   5. Threshold the risk score into ALLOW / HUMAN_APPROVAL / DENY.
 
 Every path returns a PolicyDecision with a full reasoning trail so the
@@ -35,8 +35,7 @@ from gateway.models import ActionRequest, Decision, PolicyDecision, SecurityFind
 from gateway.policy import opa_client
 from gateway.policy import risk as risk_module
 from gateway.security import anomaly as anomaly_module
-from gateway.security import dlp as dlp_module
-from gateway.security import prompt_injection as injection_module
+from gateway.security.inspection import inspect_action
 
 _log = logging.getLogger("aegisai.policy_engine")
 
@@ -128,17 +127,14 @@ class PolicyEngine:
         self.rules = rules if rules is not None else load_active_rules()
         self.anomaly_tracker = anomaly_tracker
 
-    def _security_findings(self, request: ActionRequest) -> tuple[list[SecurityFinding], float, float, float]:
-        dlp_hits, dlp_score = dlp_module.scan(request.payload_preview)
-        injection_hits, injection_score = injection_module.scan(request.payload_preview)
+    def _assess(self, request: ActionRequest) -> tuple[list[SecurityFinding], float, list[str]]:
+        """Runs every detector. Returns (findings, composite risk score, reasons)."""
+        inspection = inspect_action(request)
         anomaly_hits, anomaly_score = self.anomaly_tracker.evaluate(request.agent_id)
-
-        findings = (
-            [SecurityFinding(category="dlp", detail=h) for h in dlp_hits]
-            + [SecurityFinding(category="prompt_injection", detail=h) for h in injection_hits]
-            + [SecurityFinding(category="anomaly", detail=h) for h in anomaly_hits]
-        )
-        return findings, dlp_score, injection_score, anomaly_score
+        findings = inspection.findings + [SecurityFinding(category="anomaly", detail=h) for h in anomaly_hits]
+        risk_score, reasons = risk_module.compute_risk(
+            request, inspection.dlp_score, inspection.injection_score, anomaly_score, inspection.content_score)
+        return findings, risk_score, reasons
 
     def _decision(
         self,
@@ -150,8 +146,7 @@ class PolicyEngine:
         risk_score: float | None = None,
     ) -> PolicyDecision:
         if risk_score is None:
-            sec_findings, dlp_score, injection_score, anomaly_score = self._security_findings(request)
-            risk_score, risk_reasons = risk_module.compute_risk(request, dlp_score, injection_score, anomaly_score)
+            sec_findings, risk_score, risk_reasons = self._assess(request)
             reasons = reasons + risk_reasons
             findings = (findings or []) + sec_findings
 
@@ -241,8 +236,7 @@ class PolicyEngine:
             )
 
         # 4 & 5. Security scans + risk-score threshold fallback
-        findings, dlp_score, injection_score, anomaly_score = self._security_findings(request)
-        risk_score, risk_reasons = risk_module.compute_risk(request, dlp_score, injection_score, anomaly_score)
+        findings, risk_score, risk_reasons = self._assess(request)
 
         if risk_score >= RISK_DENY_THRESHOLD:
             decision = Decision.DENY

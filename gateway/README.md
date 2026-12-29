@@ -78,8 +78,10 @@ DENY / HUMAN_APPROVAL**.
   composite risk-scoring fallback. No OPA running? It falls back to an
   equivalent local YAML rule matcher automatically -- see
   [Two ways to run it](#two-ways-to-run-it) below.
-- **Runtime detectors** (`gateway/security/`) -- DLP, prompt-injection
-  heuristics, behavioral anomaly detection (call-rate, repeated denials --
+- **Runtime detectors** (`gateway/security/`) -- pattern-based checks for
+  prompt injection, jailbreaks, prompt extraction, secrets and personal data,
+  dangerous tool arguments and unsafe outgoing content, plus behavioral
+  anomaly detection (call-rate, repeated denials --
   including repeated *authentication* failures).
 - **Human-approval workflow** (`gateway/approvals/`) -- `HUMAN_APPROVAL`
   actions are parked, not executed, until a human resolves them.
@@ -92,6 +94,9 @@ DENY / HUMAN_APPROVAL**.
 - **Observability** (`gateway/audit/`, `gateway/telemetry/`) -- structured
   JSON audit log (SIEM-ready), OpenTelemetry tracing, Prometheus metrics,
   an auto-provisioned Grafana dashboard.
+- **Text inspection** (`POST /v1/inspect`) -- the same detectors for text that
+  is not a tool call, such as a model's reply: a verdict, the findings and a
+  redacted copy. Advisory; it authorizes nothing.
 - **AI Gateway** (`gateway/main.py`) -- the FastAPI service everything above
   is wired into.
 - **Demo agent + tools** (`agent/`) -- a small agent runtime that calls the
@@ -300,7 +305,8 @@ the longer brainstorm; what's deliberately still open:
 - Point `OTEL_EXPORTER_OTLP_ENDPOINT` at a real collector (Jaeger/Tempo).
 - Ship `logs/audit.log` to your SIEM (Splunk/Elastic) via its standard
   log-forwarding agent -- the JSON schema is already flat and queryable.
-- Replace the regex-based DLP/prompt-injection detectors with a classifier,
-  Presidio, or an LLM-judge model behind the same `scan(text) -> (hits,
-  score)` contract.
+- Back the pattern-based detectors with a classifier, Presidio, or an
+  LLM-judge model. Each detector is a function from text to a
+  `DetectorResult`, so another one can sit beside them in
+  `gateway/security/inspection.py`.
 - Wrap real MCP servers instead of the simulated tools in `agent/tools/`.

@@ -130,10 +130,19 @@ Every decision returns a full reasoning trail (`reasons`, `matched_rules`,
 
 ## Runtime security detectors (`gateway/security/`)
 
-- `dlp.py` -- regex-based scan for secrets, API keys, credit cards, SSNs in
-  any payload the agent is about to move.
-- `prompt_injection.py` -- heuristic pattern matching for jailbreak/override
-  markers in tool inputs or retrieved content.
+- `inspection.py` -- runs the text detectors in `detectors/` on each action and
+  turns their findings into risk:
+
+  | Detector | Looks at | Adds to risk |
+  |---|---|---|
+  | `prompt_injection.py`, `jailbreak.py`, `leakage.py` | the payload | up to 0.5 together |
+  | `pii.py`: secrets and regulated identifiers | the payload | up to 0.6 |
+  | `pii.py`: contact details (email, phone, address, dates) | the payload | nothing; reported only |
+  | `tool_call.py`: shell, SQL, path, URL and credential-file patterns | the resource, and the payload unless it is a message or a stored file | up to 0.5, shared with the next row |
+  | `output_validation.py`: markup and links that carry data out | the payload of `send` actions | |
+
+  A finding that is serious on its own adds at least 0.35, which is enough to need
+  human approval on any action. `toxicity.py` runs only for `POST /v1/inspect`.
 - `anomaly.py` -- sliding-window tracker per agent for excessive call rate
   and repeated failures (denied policy checks *and* failed authentication --
   both classic exfiltration/probing signals).

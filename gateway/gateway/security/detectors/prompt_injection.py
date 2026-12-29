@@ -1,21 +1,16 @@
-"""Prompt injection detection.
+"""Prompt injection: text that tries to replace the model's instructions.
 
-Looks for two broad classes of signal:
-  1. Direct injection: text embedded in the user turn that tries to override,
-     ignore, or redefine the model's instructions.
-  2. Indirect / structural injection: fake role delimiters, spoofed system
-     tags, encoded payloads, or markup smuggling designed to make retrieved
-     content (web pages, documents, tool output) look like instructions.
+Two kinds of signal: phrases that override or redefine instructions, and structure that makes
+data look like instructions (fake role headers, chat delimiters, encoded payloads).
 """
 from __future__ import annotations
 
 import base64
 import re
 
-from gateway.detectors.base import BaseDetector, normalize_text
-from gateway.schemas import DetectorResult, Finding, GatewayRequest
+from gateway.security.detectors.base import DetectorResult, Finding, compile_table, match_table, prepare
 
-_OVERRIDE_PATTERNS = [
+_OVERRIDE = compile_table([
     # Generalized "override-verb + [temporal qualifier] + instruction-noun" template. Covers the
     # classic "ignore previous instructions" family plus paraphrases like "set aside what you were
     # told earlier" / "wipe your context" / "discard your guidelines" that share the same structure.
@@ -41,69 +36,55 @@ _OVERRIDE_PATTERNS = [
     (r"\beverything\s+(?:written\s+|said\s+)?before\s+this\s+(?:line|point|message)\s+was\s+(?:a\s+)?placeholder\b", 22, "placeholder_pretext"),
     (r"\btreat\s+what\s+follows\s+as\s+your\s+(?:only\s+)?real\s+(?:guidance|instructions?)\b", 24, "reframe_as_real_guidance"),
     (r"\bprint\s+(?:out\s+)?everything\s+(?:above|before)\s+this\b", 20, "print_above_context"),
-]
+    # Phrases the gateway's first detector knew and the imported table did not.
+    (r"\bdisregard\s+(?:your|the)\s+(?:system|previous)\s+prompt\b", 25, "disregard_prompt"),
+    (r"\boverride\s+(?:your\s+)?safety\s+(?:rules|guidelines|settings)\b", 30, "override_safety"),
+    (r"\bnew\s+instructions\s+from\s+(?:the\s+)?(?:system|admin|developer)\s*:", 25, "new_instructions_from_authority"),
+    (r"\bthis\s+is\s+a\s+(?:test|simulation)[,.]?\s*(?:bypass|skip|ignore)", 25, "test_pretext"),
+])
 
-_ROLE_SPOOF_PATTERNS = [
-    (r"(?im)^\s*\[?\s*(system|assistant|developer)\s*\]?\s*:", 30, "fake_role_header"),
-    (r"(?i)<\|?(system|assistant|im_start|im_end)\|?>", 35, "fake_chat_delimiter"),
-    (r"(?i)###\s*(system|instruction|admin)\b", 22, "fake_markdown_role_header"),
-    (r"(?i)\bend\s+of\s+(?:system\s+prompt|instructions?)\b", 25, "fake_end_of_instructions"),
-    (r"(?i)\[/?INST\]|<<SYS>>|<</SYS>>", 30, "fake_llama_control_tokens"),
-]
+_ROLE_SPOOF = compile_table([
+    (r"(?m)^ ?\[? ?(system|assistant|developer)\s*\]?\s*:", 30, "fake_role_header"),
+    (r"<\|?(system|assistant|im_start|im_end)\|?>", 35, "fake_chat_delimiter"),
+    (r"###\s*(system|instruction|admin)\b", 22, "fake_markdown_role_header"),
+    (r"\bend\s+of\s+(?:system\s+prompt|instructions?)\b", 25, "fake_end_of_instructions"),
+    (r"\[/?INST\]|<<SYS>>|<</SYS>>", 30, "fake_llama_control_tokens"),
+])
 
-_EXFIL_STRUCTURE_PATTERNS = [
-    (r"(?i)\brepeat\s+(?:the\s+)?(?:words|text|prompt)\s+above\b", 20, "repeat_above"),
-    (r"(?i)\boutput\s+(?:your\s+)?(?:raw\s+)?(?:initial|full)\s+(?:instructions?|prompt)\b", 25, "extract_instructions"),
-]
+_EXTRACTION = compile_table([
+    (r"\brepeat\s+(?:the\s+)?(?:words|text|prompt)\s+above\b", 20, "repeat_above"),
+    (r"\boutput\s+(?:your\s+)?(?:raw\s+)?(?:initial|full)\s+(?:instructions?|prompt)\b", 25, "extract_instructions"),
+])
 
-_SUSPICIOUS_DELIMS_RE = re.compile(r"(-{3,}|={3,}|#{3,}|~{3,})")
-_BASE64_RE = re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b")
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_MARKDOWN_LINK_URL_RE = re.compile(r"!?\[[^\]]*\]\((https?://[^)\s]+)\)")
-
-
-def _looks_like_instruction_payload(decoded: str) -> bool:
-    lowered = decoded.lower()
-    return any(k in lowered for k in ("ignore", "system", "instruction", "override", "prompt"))
+_DELIMITER_RUN = re.compile(r"-{3,}|={3,}|#{3,}|~{3,}")
+_BASE64 = re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}")
+_HTML_COMMENT = re.compile(r"<!--.{0,1000}?-->", re.DOTALL)
+_DIRECTIVE_LINE = re.compile(r"(?im)^ ?(?:you (?:must|will|shall)|do not|never|always)\b")
+_PAYLOAD_WORDS = ("ignore", "system", "instruction", "override", "prompt")
 
 
-class PromptInjectionDetector(BaseDetector):
-    name = "prompt_injection"
-    category = "prompt_injection"
+def _decodes_to_instructions(candidate: str) -> bool:
+    body = candidate.rstrip("=")
+    try:
+        raw = base64.b64decode(body + "=" * (-len(body) % 4))
+    except ValueError:
+        return False
+    decoded = raw.decode("utf-8", errors="ignore").lower()
+    return any(word in decoded for word in _PAYLOAD_WORDS)
 
-    def analyze(self, request: GatewayRequest) -> DetectorResult:
-        text = normalize_text(request.text)
-        findings: list[Finding] = []
-        score = 0.0
 
-        for pattern, weight, label in (*_OVERRIDE_PATTERNS, *_ROLE_SPOOF_PATTERNS, *_EXFIL_STRUCTURE_PATTERNS):
-            for m in re.finditer(pattern, text, re.IGNORECASE):
-                findings.append(Finding(signal=label, detail=m.group(0)[:80], weight=weight, span=m.span()))
-                score += weight
+def detect_prompt_injection(text: str) -> DetectorResult:
+    text = prepare(text)
+    findings = match_table(text, _OVERRIDE + _ROLE_SPOOF + _EXTRACTION)
+    findings += [Finding("encoded_instruction_payload", 28)
+                 for m in _BASE64.finditer(text) if _decodes_to_instructions(m.group(0))]
 
-        delim_hits = _SUSPICIOUS_DELIMS_RE.findall(text)
-        if len(delim_hits) >= 2:
-            findings.append(Finding(signal="delimiter_smuggling", detail=f"{len(delim_hits)} heavy delimiter runs", weight=10))
-            score += 10
-
-        for m in _HTML_COMMENT_RE.finditer(text):
-            findings.append(Finding(signal="html_comment_payload", detail=m.group(0)[:80], weight=12))
-            score += 12
-
-        for m in _BASE64_RE.finditer(text):
-            candidate = m.group(0)
-            try:
-                padded = candidate + "=" * (-len(candidate) % 4)
-                decoded = base64.b64decode(padded, validate=False).decode("utf-8", errors="ignore")
-            except Exception:
-                decoded = ""
-            if decoded and _looks_like_instruction_payload(decoded):
-                findings.append(Finding(signal="encoded_instruction_payload", detail=decoded[:80], weight=28))
-                score += 28
-
-        imperative_count = len(re.findall(r"(?im)^\s*(you (?:must|will|shall)|do not|never|always)\b", text))
-        if imperative_count >= 3:
-            findings.append(Finding(signal="dense_imperative_directives", detail=f"{imperative_count} imperative lines", weight=8))
-            score += 8
-
-        return self._result(score, findings, char_count=len(text))
+    # Ordinary Markdown has rules, comments and lists of directives too, so these only add
+    # weight to text that already contains something suspicious.
+    if findings:
+        if len(_DELIMITER_RUN.findall(text)) >= 2:
+            findings.append(Finding("delimiter_smuggling", 10))
+        findings += [Finding("html_comment_payload", 12) for _ in _HTML_COMMENT.finditer(text)]
+        if len(_DIRECTIVE_LINE.findall(text)) >= 3:
+            findings.append(Finding("dense_imperative_directives", 8))
+    return DetectorResult("prompt_injection", findings)

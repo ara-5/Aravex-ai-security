@@ -22,7 +22,7 @@ RULE_MATCHES_TOTAL = Counter(
 
 SECURITY_FINDINGS_TOTAL = Counter(
     "aegisai_security_findings_total",
-    "Security findings raised by detectors (DLP, prompt injection, anomaly).",
+    "Security findings raised by detectors, by category.",
     ["category"],
 )
 
