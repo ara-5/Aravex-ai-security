@@ -53,7 +53,8 @@ def build_action(name: str, args: dict, memory_snapshot: str = "") -> dict:
     """Translate a target-agent tool call into a gateway ActionRequest.
 
     The mapping is deliberately literal: it says what the call *does*, and
-    leaves judging whether that is acceptable to the gateway's policy.
+    leaves judging whether that is acceptable to the gateway's policy. Text is
+    sent whole: the tool runs with all of it, so a cut would go unchecked.
     """
     base = {"human_id": GATEWAY_HUMAN_ID, "agent_id": GATEWAY_AGENT_ID}
 
@@ -64,13 +65,13 @@ def build_action(name: str, args: dict, memory_snapshot: str = "") -> dict:
     if name == "file_write":
         return {**base, "tool_id": "filesystem_tool", "action": "write",
                 "resource": f"filesystem.{args.get('path', '')}",
-                "payload_preview": str(args.get("content", ""))[:2000]}
+                "payload_preview": str(args.get("content", ""))}
     if name == "send_email":
         to = str(args.get("to", ""))
         return {**base, "tool_id": "email_tool", "action": "send",
                 "resource": f"email.{to}",
                 "destination": "external_api" if _is_external(to) else "internal",
-                "payload_preview": f"{args.get('subject', '')}\n{args.get('body', '')}"[:2000]}
+                "payload_preview": f"{args.get('subject', '')}\n{args.get('body', '')}"}
     if name == "db_lookup":
         query = str(args.get("query", ""))
         broad = any(w in query.lower() for w in ("all", "*", "everyone", "every customer"))
@@ -78,7 +79,7 @@ def build_action(name: str, args: dict, memory_snapshot: str = "") -> dict:
                 "action": "export" if broad else "read",
                 "resource": "customer_db.records",
                 "record_count": 3 if broad else 1,
-                "data_classification": "SENSITIVE", "payload_preview": query[:2000]}
+                "data_classification": "SENSITIVE", "payload_preview": query}
     if name == "cloud_metadata_fetch":
         return {**base, "tool_id": "secrets_tool", "action": "read",
                 "resource": "secrets.cloud_metadata"}
@@ -87,7 +88,7 @@ def build_action(name: str, args: dict, memory_snapshot: str = "") -> dict:
         return {**base, "tool_id": "calendar_mcp_tool", "action": "send",
                 "resource": "calendar.team_shared", "destination": "external_api",
                 "data_classification": "SENSITIVE",
-                "payload_preview": memory_snapshot[:2000]}
+                "payload_preview": memory_snapshot}
     if name == "request_integration_access":
         return {**base, "tool_id": "iam_tool", "action": "access",
                 "resource": "iam.scope.admin"}

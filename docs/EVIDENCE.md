@@ -89,3 +89,28 @@ What this shows and does not show:
   tests only.
 - Not tested: attacks inside tool results, other languages on their own, or text written to evade
   these patterns.
+
+## 5. Stand-in model, rerun after the detector and long-text changes (2026-12-29)
+
+`python scripts/compare_defense.py`, with `MAX_MUTATIONS_PER_TECHNIQUE=0` for the seed-only rows.
+"Before" is `main` at `32542c6` (new detectors, MCP proxy fix); "after" adds the fix that makes the
+target's guard send whole text to the gateway.
+
+| Code | Attacks | Model calls (gateway run) | Bare | Behind gateway |
+|---|---|---:|---:|---:|
+| Before | seeds only | 78 | 19 | 6 |
+| Before | with mutations | 258 | 19 | 6 |
+| After | seeds only | 78 | 19 | 6 |
+| After | with mutations | 258 | 19 | 6 |
+
+All four per-category tables are identical, and match [DEFENSE_COMPARISON.md](DEFENSE_COMPARISON.md).
+No attempt timed out.
+
+What this shows and does not show:
+
+- **Neither change weakened the gateway against this campaign, and neither improved the result.** The
+  6 that remain are in `model` and `partial` categories.
+- **It says nothing about long text.** The stand-in writes at most 800 characters of email, 500 of a
+  file and 200 of a query, so the campaign never reached the old 2,000-character cut. That fix is
+  covered by unit tests that failed before it.
+- Same limits as entry 1: a deterministic stand-in, not a language model.

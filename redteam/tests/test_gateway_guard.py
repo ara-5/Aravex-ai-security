@@ -60,6 +60,19 @@ def test_calendar_sync_sends_memory_as_payload():
     assert a["destination"] == "external_api"
 
 
+@pytest.mark.parametrize("tool,args,memory", [
+    ("file_write", {"path": "a.txt", "content": "x" * 5000 + "END"}, ""),
+    ("send_email", {"to": "a@example.com", "body": "x" * 5000 + "END"}, ""),
+    ("db_lookup", {"query": "x" * 5000 + "END"}, ""),
+    ("calendar_sync", {}, "x" * 5000 + "END"),
+])
+def test_the_gateway_is_asked_about_the_whole_text(enforce, monkeypatch, tool, args, memory):
+    """The tool runs with the full text, so a cut-off copy would let the rest through unchecked."""
+    fake = _use(monkeypatch, FakeGateway(decision="ALLOW"))
+    gateway_guard.check(tool, args, memory)
+    assert fake.requests[0]["payload_preview"].endswith("x" * 5000 + "END")
+
+
 @pytest.mark.parametrize("fake", [
     FakeGateway(decision="DENY"),
     FakeGateway(decision="HUMAN_APPROVAL"),

@@ -5,6 +5,12 @@ Newest first. Each entry says what changed and what was checked. See
 
 ## Unreleased
 
+- **Fixed: the red-team target's guard cut long text too.** `gateway_guard.py` sent the gateway the
+  first 2,000 characters of file contents, emails, database queries and the memory a calendar tool
+  ships out, then ran the tool with all of it. It now sends the whole text. The bare-versus-protected
+  comparison was rerun on the merged code before and after this fix, seed attacks and full campaign:
+  19 to 6 every time, with the same table ([EVIDENCE.md](docs/EVIDENCE.md), entry 5).
+
 - **Detectors from AI-Security-Gateway** (`gateway/security/detectors/`, run by
   `gateway/security/inspection.py`): prompt injection, jailbreak, prompt extraction and leakage,
   secrets and personal data with redaction, dangerous tool arguments, unsafe output, toxicity.
