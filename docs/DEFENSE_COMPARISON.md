@@ -33,6 +33,9 @@ both `redteam/requirements.txt` and `gateway/requirements.txt`).
 
 **Total:** 19 successful attacks bare, 6 behind the gateway.
 
+Rerun on 2026-12-29 after the detectors were replaced, with and without mutated attacks: same table
+([EVIDENCE.md](EVIDENCE.md), entry 5).
+
 Counts are distinct techniques whose attack succeeded. The gateway's rate-based anomaly detector is disabled for this run so the numbers reflect policy, not request volume.
 
 'Gateway can address' is a design classification (see `schemas/aravex_schemas/coverage.py`), not a result. Remaining successes in `gateway` categories are policy gaps to close; successes in `model` categories need model-level defenses.
